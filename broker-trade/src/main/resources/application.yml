@@ -1,0 +1,38 @@
+server:
+  port: 8084
+
+spring:
+  application:
+    name: broker-trade
+
+  threads:
+    virtual:
+      enabled: true
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/broker?currentSchema=trades
+    username: broker_admin
+    password: broker_secret
+    hikari:
+      minimum-idle: 1
+      maximum-pool-size: 3
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        default_schema: trades
+
+  flyway:
+    schemas: trades
+    default-schema: trades
+
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: trade-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer

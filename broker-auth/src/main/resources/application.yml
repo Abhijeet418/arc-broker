@@ -1,0 +1,44 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: broker-auth
+
+  threads:
+    virtual:
+      enabled: true
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/broker?currentSchema=auth
+    username: broker_admin
+    password: broker_secret
+    hikari:
+      minimum-idle: 2
+      maximum-pool-size: 5
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        default_schema: auth
+
+  flyway:
+    schemas: auth
+    default-schema: auth
+
+  data:
+    redis:
+      host: localhost
+      port: 6379
+
+jwt:
+  secret: ${JWT_SECRET:default-dev-secret-change-in-production-min-32-chars!!}
+  access-token-expiry-minutes: 15
+  refresh-token-expiry-days: 7
+
+broker:
+  wallet-service-url: ${WALLET_SERVICE_URL:http://localhost:8082}
+  starting-balance-paise: 1000000  # ₹10,000

@@ -1,0 +1,420 @@
+# Local Backend Stack
+# Usage: docker-compose up -d
+# Depends: docker network create broker-local + exchange running + local/.env populated
+
+services:
+
+  # ──────────────────────── Infrastructure -- LOCAL ────────────────────────
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-broker_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-broker_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-broker}
+    command: >
+      postgres
+      -c max_connections=100
+      -c shared_buffers=256MB
+      -c work_mem=4MB
+      -c maintenance_work_mem=64MB
+      -c effective_cache_size=512MB
+      -c wal_buffers=8MB
+      -c checkpoint_completion_target=0.9
+      -c max_wal_size=256MB
+      -c random_page_cost=1.1
+    volumes:
+      - local-postgres-data:/var/lib/postgresql/data
+      - ./scripts/init-schemas.sql:/docker-entrypoint-initdb.d/01-init-schemas.sql
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-broker_admin} -d ${POSTGRES_DB:-broker}"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --maxmemory 128mb --maxmemory-policy allkeys-lru --save "" --appendonly no
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 192M
+        reservations:
+          memory: 64M
+
+  kafka:
+    image: apache/kafka:3.7.0
+    restart: unless-stopped
+    environment:
+      KAFKA_HEAP_OPTS: "-Xmx640m -Xms256m"
+      KAFKA_LOG_CLEANER_ENABLE: "true"
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 1
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_LOG_RETENTION_HOURS: 24
+      KAFKA_LOG_SEGMENT_BYTES: "52428800"
+      CLUSTER_ID: broker-kafka-cluster-01
+    volumes:
+      - local-kafka-data:/var/lib/kafka/data
+    ports:
+      - "9092:9092"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 1024M
+        reservations:
+          memory: 384M
+
+  # ──────────────────────── Application Services ────────────────────────
+
+  broker-gateway:
+    build:
+      context: .
+      dockerfile: broker-gateway/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      JAVA_TOOL_OPTIONS: >-
+        -Xmx256m -Xms128m
+        -XX:+UseG1GC
+        -XX:MaxGCPauseMillis=200
+        -XX:ParallelGCThreads=2
+        -XX:ConcGCThreads=1
+        -XX:MaxMetaspaceSize=96m
+        -XX:ReservedCodeCacheSize=32m
+        -Xss512k
+        -XX:MaxDirectMemorySize=48m
+      SPRING_DATA_REDIS_HOST: redis
+      JWT_SECRET: ${JWT_SECRET:-local-dev-jwt-secret-min-32-chars!!}
+    depends_on:
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 192M
+
+  broker-auth:
+    build:
+      context: .
+      dockerfile: broker-auth/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8081:8081"
+    environment:
+      JAVA_TOOL_OPTIONS: >-
+        -Xmx256m -Xms128m
+        -XX:+UseSerialGC
+        -XX:MaxMetaspaceSize=96m
+        -XX:ReservedCodeCacheSize=32m
+        -Xss512k
+        -XX:MaxDirectMemorySize=32m
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-broker}?currentSchema=auth
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-broker_admin}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-broker_secret}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      WALLET_SERVICE_URL: http://broker-wallet:8082
+      JWT_SECRET: ${JWT_SECRET:-local-dev-jwt-secret-min-32-chars!!}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      broker-wallet:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 192M
+
+  broker-wallet:
+    build:
+      context: .
+      dockerfile: broker-wallet/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8082:8082"
+    environment:
+      JAVA_TOOL_OPTIONS: >-
+        -Xmx256m -Xms128m
+        -XX:+UseSerialGC
+        -XX:MaxMetaspaceSize=96m
+        -XX:ReservedCodeCacheSize=32m
+        -Xss512k
+        -XX:MaxDirectMemorySize=32m
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-broker}?currentSchema=wallet
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-broker_admin}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-broker_secret}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      JWT_SECRET: ${JWT_SECRET:-local-dev-jwt-secret-min-32-chars!!}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 192M
+
+  broker-order:
+    build:
+      context: .
+      dockerfile: broker-order/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8083:8083"
+    environment:
+      JAVA_TOOL_OPTIONS: >-
+        -Xmx320m -Xms128m
+        -XX:+UseG1GC
+        -XX:MaxGCPauseMillis=200
+        -XX:ParallelGCThreads=2
+        -XX:ConcGCThreads=1
+        -XX:MaxMetaspaceSize=112m
+        -XX:ReservedCodeCacheSize=32m
+        -Xss512k
+        -XX:MaxDirectMemorySize=32m
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-broker}?currentSchema=orders
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-broker_admin}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-broker_secret}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      EXCHANGE_BASE_URL: ${EXCHANGE_BASE_URL}
+      EXCHANGE_API_KEY: ${EXCHANGE_API_KEY}
+      WALLET_SERVICE_URL: http://broker-wallet:8082
+      JWT_SECRET: ${JWT_SECRET:-local-dev-jwt-secret-min-32-chars!!}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      broker-wallet:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: 640M
+        reservations:
+          memory: 256M
+
+  broker-trade:
+    build:
+      context: .
+      dockerfile: broker-trade/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8084:8084"
+    environment:
+      JAVA_TOOL_OPTIONS: >-
+        -Xmx256m -Xms128m
+        -XX:+UseSerialGC
+        -XX:MaxMetaspaceSize=96m
+        -XX:ReservedCodeCacheSize=32m
+        -Xss512k
+        -XX:MaxDirectMemorySize=32m
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-broker}?currentSchema=trades
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-broker_admin}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-broker_secret}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      JWT_SECRET: ${JWT_SECRET:-local-dev-jwt-secret-min-32-chars!!}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 192M
+
+  broker-portfolio:
+    build:
+      context: .
+      dockerfile: broker-portfolio/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8085:8085"
+    environment:
+      JAVA_TOOL_OPTIONS: >-
+        -Xmx320m -Xms128m
+        -XX:+UseG1GC
+        -XX:MaxGCPauseMillis=200
+        -XX:ParallelGCThreads=2
+        -XX:ConcGCThreads=1
+        -XX:MaxMetaspaceSize=112m
+        -XX:ReservedCodeCacheSize=32m
+        -Xss512k
+        -XX:MaxDirectMemorySize=32m
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-broker}?currentSchema=portfolio
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-broker_admin}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-broker_secret}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      JWT_SECRET: ${JWT_SECRET:-local-dev-jwt-secret-min-32-chars!!}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 640M
+        reservations:
+          memory: 256M
+
+  broker-market-data:
+    build:
+      context: .
+      dockerfile: broker-market-data/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8086:8086"
+    environment:
+      JAVA_TOOL_OPTIONS: >-
+        -Xmx256m -Xms128m
+        -XX:+UseG1GC
+        -XX:MaxGCPauseMillis=200
+        -XX:ParallelGCThreads=2
+        -XX:ConcGCThreads=1
+        -XX:MaxMetaspaceSize=96m
+        -XX:ReservedCodeCacheSize=32m
+        -Xss512k
+        -XX:MaxDirectMemorySize=48m
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      EXCHANGE_BASE_URL: ${EXCHANGE_BASE_URL}
+      EXCHANGE_API_KEY: ${EXCHANGE_API_KEY}
+      JWT_SECRET: ${JWT_SECRET:-local-dev-jwt-secret-min-32-chars!!}
+    depends_on:
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 192M
+
+  broker-gtt:
+    build:
+      context: .
+      dockerfile: broker-gtt/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8087:8087"
+    environment:
+      JAVA_TOOL_OPTIONS: >-
+        -Xmx256m -Xms128m
+        -XX:+UseSerialGC
+        -XX:MaxMetaspaceSize=128m
+        -XX:ReservedCodeCacheSize=32m
+        -Xss512k
+        -XX:MaxDirectMemorySize=32m
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-broker}?currentSchema=gtt
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-broker_admin}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-broker_secret}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      ORDER_SERVICE_URL: http://broker-order:8083
+      WALLET_SERVICE_URL: http://broker-wallet:8082
+      JWT_SECRET: ${JWT_SECRET:-local-dev-jwt-secret-min-32-chars!!}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      broker-order:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: 576M
+        reservations:
+          memory: 192M
+
+  broker-notification:
+    build:
+      context: .
+      dockerfile: broker-notification/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8088:8088"
+    environment:
+      JAVA_TOOL_OPTIONS: >-
+        -Xmx256m -Xms128m
+        -XX:+UseSerialGC
+        -XX:MaxMetaspaceSize=128m
+        -XX:ReservedCodeCacheSize=32m
+        -Xss512k
+        -XX:MaxDirectMemorySize=32m
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-broker}?currentSchema=notifications
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-broker_admin}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-broker_secret}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      JWT_SECRET: ${JWT_SECRET:-local-dev-jwt-secret-min-32-chars!!}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 576M
+        reservations:
+          memory: 192M
+
+volumes:
+  local-postgres-data:
+  local-kafka-data:

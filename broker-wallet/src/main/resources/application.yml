@@ -1,0 +1,54 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: broker-wallet
+
+  threads:
+    virtual:
+      enabled: true
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/broker?currentSchema=wallet
+    username: broker_admin
+    password: broker_secret
+    hikari:
+      minimum-idle: 2
+      maximum-pool-size: 5
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        default_schema: wallet
+
+  flyway:
+    schemas: wallet
+    default-schema: wallet
+
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: wallet-service
+      auto-offset-reset: earliest
+      key-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.key.delegate.class: org.apache.kafka.common.serialization.StringDeserializer
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
+        spring.json.trusted.packages: "com.broker.wallet.event"
+        spring.json.value.default.type: com.broker.wallet.event.TradeEvent
+        spring.json.use-type-info-headers: false
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+
+broker:
+  wallet:
+    starting-balance-paise: 1000000      # ₹10,000
+    max-balance-paise: 10000000          # ₹1,00,000 (1 lakh)
+    max-topup-per-day-paise: 10000000    # ₹1,00,000 (1 lakh)
+    max-topup-per-request-paise: 2500000 # ₹25,000

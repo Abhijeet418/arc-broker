@@ -1,0 +1,28 @@
+server:
+  port: 8086
+
+spring:
+  application:
+    name: broker-market-data
+
+  threads:
+    virtual:
+      enabled: true
+
+  data:
+    redis:
+      host: localhost
+      port: 6379
+
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+
+exchange:
+  base-url: ${EXCHANGE_BASE_URL:http://localhost:8081}
+  api-key: ${EXCHANGE_API_KEY:}
+  sse:
+    reconnect-delay-ms: 5000       # delay before reconnecting after disconnect
+    max-reconnect-delay-ms: 60000  # cap for exponential backoff

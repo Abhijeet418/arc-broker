@@ -1,0 +1,124 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: broker-gateway
+
+  cloud:
+    gateway:
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOriginPatterns: "*"
+            allowedMethods: "*"
+            allowedHeaders: "*"
+            allowCredentials: true
+      default-filters:
+        - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials Access-Control-Allow-Methods Access-Control-Allow-Headers, RETAIN_FIRST
+      routes:
+        # Auth — public, no JWT required
+        - id: auth-service
+          uri: http://broker-auth:8081
+          predicates:
+            - Path=/auth/**
+
+        # Webhook — public, called by exchange
+        - id: order-webhook
+          uri: http://broker-order:8083
+          predicates:
+            - Path=/webhook/**
+
+        # Market Data WebSocket upgrade (native WS)
+        - id: market-data-ws
+          uri: ws://broker-market-data:8086
+          predicates:
+            - Path=/ws/market/**
+            - Header=Upgrade, websocket
+
+        # Market Data SockJS HTTP requests (info, xhr, etc.)
+        - id: market-data-ws-http
+          uri: http://broker-market-data:8086
+          predicates:
+            - Path=/ws/market/**
+
+        # Notification WebSocket upgrade (native WS)
+        - id: notification-ws
+          uri: ws://broker-notification:8088
+          predicates:
+            - Path=/ws/notifications/**
+            - Header=Upgrade, websocket
+
+        # Notification SockJS HTTP requests (info, xhr, etc.)
+        - id: notification-ws-http
+          uri: http://broker-notification:8088
+          predicates:
+            - Path=/ws/notifications/**
+
+        # Orders API
+        - id: order-service
+          uri: http://broker-order:8083
+          predicates:
+            - Path=/api/orders/**
+
+        # Wallet API
+        - id: wallet-service
+          uri: http://broker-wallet:8082
+          predicates:
+            - Path=/api/wallet/**
+
+        # Trades API
+        - id: trade-service
+          uri: http://broker-trade:8084
+          predicates:
+            - Path=/api/trades/**
+
+        # Portfolio API
+        - id: portfolio-service
+          uri: http://broker-portfolio:8085
+          predicates:
+            - Path=/api/portfolio/**
+
+        # Watchlists API
+        - id: watchlist-service
+          uri: http://broker-portfolio:8085
+          predicates:
+            - Path=/api/watchlists/**
+
+        # Market Data API
+        - id: market-data-service
+          uri: http://broker-market-data:8086
+          predicates:
+            - Path=/api/market-data/**
+
+        # User Profile API
+        - id: user-service
+          uri: http://broker-auth:8081
+          predicates:
+            - Path=/api/user/**
+
+        # GTT API
+        - id: gtt-service
+          uri: http://broker-gtt:8087
+          predicates:
+            - Path=/api/gtt/**
+
+        # Notifications API
+        - id: notification-service
+          uri: http://broker-notification:8088
+          predicates:
+            - Path=/api/notifications/**
+
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: 6379
+
+jwt:
+  secret: ${JWT_SECRET:default-dev-secret-change-in-production-min-32-chars!!}
+
+gateway:
+  public-paths:
+    - /auth/**
+    - /webhook/**
+    - /ws/**

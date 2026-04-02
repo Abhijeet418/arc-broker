@@ -1,0 +1,47 @@
+server:
+  port: 8087
+
+spring:
+  application:
+    name: broker-gtt
+
+  threads:
+    virtual:
+      enabled: true
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/broker?currentSchema=gtt
+    username: broker_admin
+    password: broker_secret
+    hikari:
+      minimum-idle: 1
+      maximum-pool-size: 3
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        default_schema: gtt
+
+  flyway:
+    schemas: gtt
+    default-schema: gtt
+
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: gtt-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+
+  data:
+    redis:
+      host: localhost
+      port: 6379
+
+broker:
+  order-service-url: ${ORDER_SERVICE_URL:http://localhost:8083}
+  wallet-service-url: ${WALLET_SERVICE_URL:http://localhost:8082}

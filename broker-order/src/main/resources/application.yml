@@ -1,0 +1,59 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: broker-order
+
+  threads:
+    virtual:
+      enabled: true
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/broker?currentSchema=orders
+    username: broker_admin
+    password: broker_secret
+    hikari:
+      minimum-idle: 2
+      maximum-pool-size: 5
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        default_schema: orders
+
+  flyway:
+    schemas: orders
+    default-schema: orders
+
+  data:
+    redis:
+      host: localhost
+      port: 6379
+
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: order-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+
+exchange:
+  base-url: ${EXCHANGE_BASE_URL:http://localhost:8081}
+  api-key: ${EXCHANGE_API_KEY:}
+  timeout-ms: 5000
+
+broker:
+  wallet-service-url: ${WALLET_SERVICE_URL:http://localhost:8082}
+  gtt-service-url: ${GTT_SERVICE_URL:http://localhost:8087}
+  outbox:
+    poll-interval-ms: 500
+    batch-size: 50
+  market-order-buffer-percent: 5   # lock LTP * qty * 1.05 for MARKET BUY
